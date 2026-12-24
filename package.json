@@ -1,0 +1,68 @@
+{
+  "name": "@garr-tt/ai-framework",
+  "version": "0.1.0",
+  "description": "An interconnected set of RAG, MCP, and model harness systems for forward deployed engineers to scaffold and build business integrations quickly.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "ai-framework": "./dist/cli/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "docs"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/cli.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist",
+    "example:codebase": "tsx examples/codebase-intelligence/run.ts",
+    "example:legal": "tsx examples/legal-constitution/run.ts",
+    "example:support": "tsx examples/product-support-faq/run.ts",
+    "example:research": "tsx examples/research-papers/run.ts",
+    "example:runbooks": "tsx examples/devops-runbooks/run.ts",
+    "example:recipes": "tsx examples/culinary-recipes/run.ts"
+  },
+  "keywords": [
+    "ai-framework",
+    "rag",
+    "mcp",
+    "model-context-protocol",
+    "agent-harness",
+    "forward-deployed-engineering",
+    "vector-database",
+    "code-graph",
+    "spannercg",
+    "vercel",
+    "azure",
+    "sqlite"
+  ],
+  "author": "Garrett Gehle",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "pg": "^8.13.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.4"
+  }
+}

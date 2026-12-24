@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local AI Framework databases & caches
+.ai-framework/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+coverage/
