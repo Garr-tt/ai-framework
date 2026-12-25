@@ -75,9 +75,15 @@ async function loadConfig(configPath?: string, backendOverride?: string): Promis
   let config: RagConfig = buildDefaultConfig();
   try {
     const raw = await fs.readFile(file, "utf8");
-    config = JSON.parse(raw) as RagConfig;
-  } catch {
-    // Use env/default local-only config when no config file exists yet
+    const parsed = JSON.parse(raw) as Partial<RagConfig>;
+    if (!parsed || typeof parsed !== "object" || !parsed.backend || typeof parsed.backend.type !== "string") {
+      throw new Error(`Invalid config file "${file}": missing "backend.type".`);
+    }
+    config = parsed as RagConfig;
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      throw new Error(`Failed to load config "${file}": ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
   if (backendOverride) {
     config = {

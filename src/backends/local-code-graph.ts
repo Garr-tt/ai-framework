@@ -401,7 +401,8 @@ export function extractCodeGraph(
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
     const trimmed = lines[i].trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("#")) continue;
+    if (!trimmed || trimmed.length > 2000 || trimmed.startsWith("//") || trimmed.startsWith("#")) continue;
+    if (edges.length >= 5000) break;
 
     // Imports (TS/JS/Python)
     const tsImport = /^import\s+.*from\s+["']([^"']+)["']/.exec(trimmed);

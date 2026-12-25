@@ -88,10 +88,18 @@ export class AuditLogger {
     let events: AuditEvent[];
     if (this.logPath !== ":memory:" && existsSync(this.logPath)) {
       const raw = readFileSync(this.logPath, "utf8");
-      events = raw
-        .split(/\r?\n/)
-        .filter((line) => line.trim().length > 0)
-        .map((line) => JSON.parse(line) as AuditEvent);
+      events = [];
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line) as AuditEvent;
+          if (parsed && typeof parsed === "object" && typeof parsed.eventType === "string") {
+            events.push(parsed);
+          }
+        } catch {
+          // Skip corrupted or truncated JSONL lines cleanly
+        }
+      }
     } else {
       events = [...this.memoryBuffer];
     }

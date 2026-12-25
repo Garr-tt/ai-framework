@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { LocalCodeGraphBackend } from "../backends/local-code-graph.js";
 import type { RagEngine } from "../core/rag-engine.js";
 import type {
@@ -73,7 +74,7 @@ export class AgentHarness {
   private readonly costMeter?: CostMeter;
   private readonly collection: string;
   private mcpInitialized = false;
-  private activePrincipal?: UserPrincipal;
+  private readonly runPrincipal = new AsyncLocalStorage<UserPrincipal | undefined>();
 
   constructor(options: AgentHarnessOptions) {
     this.model = options.model;
@@ -126,7 +127,7 @@ export class AgentHarness {
       execute: async (args) => {
         const query = String(args.query ?? "");
         const topK = typeof args.topK === "number" ? args.topK : 5;
-        return engine.query({ text: query, topK }, { principal: this.activePrincipal });
+        return engine.query({ text: query, topK }, { principal: this.runPrincipal.getStore() });
       },
     });
 
@@ -151,7 +152,7 @@ export class AgentHarness {
         },
         execute: async (args) => {
           if (engine.accessControl?.enabled) {
-            engine.accessControl.authorize(this.activePrincipal, {
+            engine.accessControl.authorize(this.runPrincipal.getStore(), {
               action: "read",
               collection: engine.collection,
               backend: engine.backend.id,
@@ -194,8 +195,7 @@ export class AgentHarness {
         )
       : options?.principal;
 
-    this.activePrincipal = actor;
-    try {
+    return this.runPrincipal.run(actor, async () => {
     await this.initializeMcp();
 
     const citations: QueryResult[] = [];
@@ -350,9 +350,7 @@ export class AgentHarness {
       trace,
       iterations,
     };
-    } finally {
-      this.activePrincipal = undefined;
-    }
+    });
   }
 
   async close(): Promise<void> {

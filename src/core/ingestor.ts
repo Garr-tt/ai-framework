@@ -91,14 +91,26 @@ export async function ingestDirectory(
     ? new Set(options.includeExtensions.map((e) => (e.startsWith(".") ? e.toLowerCase() : `.${e.toLowerCase()}`)))
     : null;
   const docs: Document[] = [];
+  const visitedDirs = new Set<string>();
+  const MAX_DEPTH = 32;
 
-  async function walk(dir: string): Promise<void> {
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > MAX_DEPTH) return;
+    let realDir: string;
+    try {
+      realDir = await fs.realpath(dir);
+    } catch {
+      return;
+    }
+    if (visitedDirs.has(realDir)) return;
+    visitedDirs.add(realDir);
+
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (excludes.has(entry.name)) continue;
+      if (excludes.has(entry.name) || entry.isSymbolicLink()) continue;
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        await walk(fullPath);
+        await walk(fullPath, depth + 1);
       } else if (entry.isFile()) {
         if (includeExts && !includeExts.has(path.extname(entry.name).toLowerCase())) {
           continue;
@@ -109,7 +121,7 @@ export async function ingestDirectory(
     }
   }
 
-  await walk(path.resolve(rootDir));
+  await walk(path.resolve(rootDir), 0);
   return docs;
 }
 

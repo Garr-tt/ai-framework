@@ -121,18 +121,19 @@ export class CostMeter {
     estimated?: boolean;
   }): TokenUsageRecord | null {
     if (!this.enabled) return null;
-    const outputTokens = input.outputTokens ?? 0;
-    const totalTokens = input.inputTokens + outputTokens;
+    const inputTokens = Number.isFinite(input.inputTokens) ? Math.max(0, Math.floor(input.inputTokens)) : 0;
+    const outputTokens = Number.isFinite(input.outputTokens ?? 0) ? Math.max(0, Math.floor(input.outputTokens ?? 0)) : 0;
+    const totalTokens = inputTokens + outputTokens;
     const rec: TokenUsageRecord = {
       timestamp: new Date().toISOString(),
       model: input.model,
       operation: input.operation,
       actorId: input.actorId ?? "local-user",
       collection: input.collection ?? "default",
-      inputTokens: input.inputTokens,
+      inputTokens,
       outputTokens,
       totalTokens,
-      estimatedCostUsd: this.estimateCostUsd(input.model, input.inputTokens, outputTokens),
+      estimatedCostUsd: this.estimateCostUsd(input.model, inputTokens, outputTokens),
       estimated: input.estimated ?? false,
     };
 
@@ -147,10 +148,19 @@ export class CostMeter {
   readRecords(): TokenUsageRecord[] {
     if (this.logPath !== ":memory:" && existsSync(this.logPath)) {
       const raw = readFileSync(this.logPath, "utf8");
-      return raw
-        .split(/\r?\n/)
-        .filter((line) => line.trim().length > 0)
-        .map((line) => JSON.parse(line) as TokenUsageRecord);
+      const parsedRecords: TokenUsageRecord[] = [];
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const rec = JSON.parse(line) as TokenUsageRecord;
+          if (rec && typeof rec === "object" && typeof rec.model === "string") {
+            parsedRecords.push(rec);
+          }
+        } catch {
+          // Skip corrupted or truncated JSONL lines cleanly
+        }
+      }
+      return parsedRecords;
     }
     return [...this.records];
   }

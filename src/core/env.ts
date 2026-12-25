@@ -8,7 +8,8 @@ import path from "node:path";
  */
 export function parseEnvContent(content: string): Record<string, string> {
   const result: Record<string, string> = {};
-  const lines = content.split(/\r?\n/);
+  const cleaned = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+  const lines = cleaned.split(/\r?\n/);
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
