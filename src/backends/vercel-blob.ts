@@ -206,6 +206,7 @@ export class VercelBlobBackend implements StorageBackend {
         "Content-Type": "application/json",
         "x-api-version": "7",
         "x-add-random-suffix": "0",
+        "x-allow-overwrite": "1",
       },
       body: JSON.stringify(payload),
     });

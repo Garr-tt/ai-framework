@@ -177,10 +177,25 @@ export class OllamaModel implements ModelProvider {
     const payload: Record<string, unknown> = {
       model: this.model,
       stream: false,
-      messages: messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
+      messages: messages.map((m) => {
+        if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+          return {
+            role: "assistant",
+            content: m.content,
+            tool_calls: m.toolCalls.map((tc) => ({
+              function: { name: tc.name, arguments: tc.arguments },
+            })),
+          };
+        }
+        if (m.role === "tool") {
+          return {
+            role: "tool",
+            content: m.content,
+            ...(m.name ? { tool_name: m.name } : {}),
+          };
+        }
+        return { role: m.role, content: m.content };
+      }),
     };
 
     if (options?.temperature !== undefined) {
@@ -215,6 +230,8 @@ export class OllamaModel implements ModelProvider {
           function: { name: string; arguments: Record<string, unknown> };
         }>;
       };
+      prompt_eval_count?: number;
+      eval_count?: number;
     };
 
     const toolCalls: ToolCall[] | undefined = json.message?.tool_calls?.map((tc, idx) => ({
@@ -223,9 +240,19 @@ export class OllamaModel implements ModelProvider {
       arguments: tc.function.arguments ?? {},
     }));
 
+    const promptTokens = json.prompt_eval_count;
+    const completionTokens = json.eval_count;
     return {
       content: json.message?.content ?? "",
       toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
+      usage:
+        promptTokens !== undefined || completionTokens !== undefined
+          ? {
+              promptTokens,
+              completionTokens,
+              totalTokens: (promptTokens ?? 0) + (completionTokens ?? 0),
+            }
+          : undefined,
       raw: json,
     };
   }

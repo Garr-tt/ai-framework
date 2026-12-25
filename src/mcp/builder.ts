@@ -61,6 +61,8 @@ export interface McpBuilderMetrics {
   errors: number;
 }
 
+type ServerBinder = (target: McpServer) => void;
+
 /**
  * Fluent, strongly-typed MCP server builder on @modelcontextprotocol/sdk.
  *
@@ -70,15 +72,18 @@ export interface McpBuilderMetrics {
  * - Adaptive output budgeting with continuation notices
  * - Structured error classification (recoverable guidance vs protocol isError)
  * - Lazy initialization hooks so MCP initialize / tools/list stay fast
- * - First-class stdio and Streamable HTTP transport runners
+ * - First-class stdio and multi-client stateful Streamable HTTP transport runners
  */
 export class McpServerBuilder {
   readonly server: McpServer;
+  private readonly serverInfo: { name: string; version: string };
+  private readonly instructions?: string;
   private readonly defaultMaxOutputChars: number;
   private readonly defaultCacheTtlMs: number;
   private readonly maxCacheEntries: number;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inFlight = new Map<string, Promise<CacheEntry["value"]>>();
+  private readonly binders: ServerBinder[] = [];
   private readonly metrics: McpBuilderMetrics = {
     totalCalls: 0,
     cacheHits: 0,
@@ -87,77 +92,99 @@ export class McpServerBuilder {
   };
 
   constructor(options: McpBuilderOptions) {
-    this.server = new McpServer(
-      { name: options.name, version: options.version },
-      options.instructions ? { instructions: options.instructions } : undefined,
-    );
+    this.serverInfo = { name: options.name, version: options.version };
+    this.instructions = options.instructions;
+    this.server = this.createServerInstance();
     this.defaultMaxOutputChars = options.defaultMaxOutputChars ?? 16_000;
     this.defaultCacheTtlMs = options.defaultCacheTtlMs ?? 30_000;
     this.maxCacheEntries = options.maxCacheEntries ?? 200;
   }
 
+  private createServerInstance(): McpServer {
+    return new McpServer(
+      this.serverInfo,
+      this.instructions ? { instructions: this.instructions } : undefined,
+    );
+  }
+
+  private createBoundServer(): McpServer {
+    const s = this.createServerInstance();
+    for (const bind of this.binders) {
+      bind(s);
+    }
+    return s;
+  }
+
   tool<TShape extends z.ZodRawShape>(config: RegisterToolConfig<TShape>): this {
-    const cacheable = config.cacheable ?? Boolean(config.annotations?.readOnlyHint && config.annotations?.idempotentHint);
+    const cacheable =
+      config.cacheable ??
+      Boolean(config.annotations?.readOnlyHint && config.annotations?.idempotentHint);
     const coalesce = config.coalesceInFlight ?? cacheable;
     const ttlMs = config.cacheTtlMs ?? this.defaultCacheTtlMs;
     const maxChars = config.maxOutputChars ?? this.defaultMaxOutputChars;
 
-    this.server.registerTool(
-      config.name,
-      {
-        title: config.title,
-        description: config.description,
-        inputSchema: config.inputSchema,
-        annotations: config.annotations,
-      },
-      (async (args: Record<string, unknown>) => {
-        this.metrics.totalCalls++;
-        const cacheKey = `${config.name}:${stableStringify(args)}`;
+    const executeTool = async (args: Record<string, unknown>): Promise<CacheEntry["value"]> => {
+      this.metrics.totalCalls++;
+      const cacheKey = `${config.name}:${stableStringify(args)}`;
 
-        if (cacheable) {
-          const hit = this.getCached(cacheKey);
-          if (hit) {
-            this.metrics.cacheHits++;
-            return hit;
+      if (cacheable) {
+        const hit = this.getCached(cacheKey);
+        if (hit) {
+          this.metrics.cacheHits++;
+          return hit;
+        }
+      }
+
+      if (coalesce && this.inFlight.has(cacheKey)) {
+        this.metrics.coalescedCalls++;
+        return this.inFlight.get(cacheKey)!;
+      }
+
+      const work = (async (): Promise<CacheEntry["value"]> => {
+        try {
+          const raw = await config.handler(args as z.infer<z.ZodObject<TShape>>);
+          const budgetedText = applyOutputBudget(raw.text, maxChars);
+          const payload: CacheEntry["value"] = {
+            content: [{ type: "text", text: budgetedText }],
+            ...(raw.structured ? { structuredContent: raw.structured } : {}),
+          };
+          if (cacheable && !raw.recoverable) {
+            this.setCached(cacheKey, payload, ttlMs);
           }
+          return payload;
+        } catch (err) {
+          this.metrics.errors++;
+          const message = err instanceof Error ? err.message : String(err);
+          return {
+            content: [{ type: "text", text: `Error in ${config.name}: ${message}` }],
+            isError: true,
+          };
+        } finally {
+          this.inFlight.delete(cacheKey);
         }
+      })();
 
-        if (coalesce && this.inFlight.has(cacheKey)) {
-          this.metrics.coalescedCalls++;
-          return this.inFlight.get(cacheKey)!;
-        }
+      if (coalesce) {
+        this.inFlight.set(cacheKey, work);
+      }
+      return work;
+    };
 
-        const work = (async (): Promise<CacheEntry["value"]> => {
-          try {
-            const raw = await config.handler(args as z.infer<z.ZodObject<TShape>>);
-            const budgetedText = applyOutputBudget(raw.text, maxChars);
-            const payload: CacheEntry["value"] = {
-              content: [{ type: "text", text: budgetedText }],
-              ...(raw.structured ? { structuredContent: raw.structured } : {}),
-            };
-            if (cacheable && !raw.recoverable) {
-              this.setCached(cacheKey, payload, ttlMs);
-            }
-            return payload;
-          } catch (err) {
-            this.metrics.errors++;
-            const message = err instanceof Error ? err.message : String(err);
-            return {
-              content: [{ type: "text", text: `Error in ${config.name}: ${message}` }],
-              isError: true,
-            };
-          } finally {
-            this.inFlight.delete(cacheKey);
-          }
-        })();
+    const bind: ServerBinder = (target) => {
+      target.registerTool(
+        config.name,
+        {
+          title: config.title,
+          description: config.description,
+          inputSchema: config.inputSchema,
+          annotations: config.annotations,
+        },
+        executeTool as never,
+      );
+    };
 
-        if (coalesce) {
-          this.inFlight.set(cacheKey, work);
-        }
-        return work;
-      }) as never,
-    );
-
+    this.binders.push(bind);
+    bind(this.server);
     return this;
   }
 
@@ -167,23 +194,27 @@ export class McpServerBuilder {
     metadata: { description?: string; mimeType?: string },
     reader: () => Promise<string>,
   ): this {
-    this.server.registerResource(
-      name,
-      uri,
-      {
-        description: metadata.description,
-        mimeType: metadata.mimeType ?? "application/json",
-      },
-      async () => ({
-        contents: [
-          {
-            uri,
-            mimeType: metadata.mimeType ?? "application/json",
-            text: await reader(),
-          },
-        ],
-      }),
-    );
+    const bind: ServerBinder = (target) => {
+      target.registerResource(
+        name,
+        uri,
+        {
+          description: metadata.description,
+          mimeType: metadata.mimeType ?? "application/json",
+        },
+        async () => ({
+          contents: [
+            {
+              uri,
+              mimeType: metadata.mimeType ?? "application/json",
+              text: await reader(),
+            },
+          ],
+        }),
+      );
+    };
+    this.binders.push(bind);
+    bind(this.server);
     return this;
   }
 
@@ -193,21 +224,25 @@ export class McpServerBuilder {
     argsSchema: TShape,
     builder: (args: z.infer<z.ZodObject<TShape>>) => string,
   ): this {
-    this.server.registerPrompt(
-      name,
-      { description, argsSchema },
-      ((args: Record<string, unknown>) => ({
-        messages: [
-          {
-            role: "user" as const,
-            content: {
-              type: "text" as const,
-              text: builder(args as z.infer<z.ZodObject<TShape>>),
+    const bind: ServerBinder = (target) => {
+      target.registerPrompt(
+        name,
+        { description, argsSchema },
+        ((args: Record<string, unknown>) => ({
+          messages: [
+            {
+              role: "user" as const,
+              content: {
+                type: "text" as const,
+                text: builder(args as z.infer<z.ZodObject<TShape>>),
+              },
             },
-          },
-        ],
-      })) as never,
-    );
+          ],
+        })) as never,
+      );
+    };
+    this.binders.push(bind);
+    bind(this.server);
     return this;
   }
 
@@ -230,25 +265,101 @@ export class McpServerBuilder {
     await this.server.connect(transport);
   }
 
+  /**
+   * Starts a multi-client Streamable HTTP MCP server.
+   * Each client session gets its own McpServer + StreamableHTTPServerTransport
+   * keyed by the "mcp-session-id" header while sharing the builder's cache and metrics.
+   */
   async startHttp(options: { port?: number; host?: string; path?: string } = {}): Promise<{
     url: string;
+    activeSessions: () => number;
     close: () => Promise<void>;
   }> {
     const port = options.port ?? 3333;
     const host = options.host ?? "127.0.0.1";
     const endpointPath = options.path ?? "/mcp";
 
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-    });
-    await this.server.connect(transport);
+    const sessions = new Map<
+      string,
+      { server: McpServer; transport: StreamableHTTPServerTransport }
+    >();
 
     const httpServer = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-      if (req.url && req.url.startsWith(endpointPath)) {
-        await transport.handleRequest(req, res);
-      } else {
-        res.statusCode = 404;
-        res.end("Not found");
+      try {
+        const reqUrl = req.url ?? "";
+        if (!reqUrl.startsWith(endpointPath)) {
+          res.statusCode = 404;
+          res.end("Not found");
+          return;
+        }
+
+        const headerSid = req.headers["mcp-session-id"];
+        const sessionId = Array.isArray(headerSid) ? headerSid[0] : headerSid;
+
+        if (sessionId) {
+          const existing = sessions.get(sessionId);
+          if (!existing) {
+            res.statusCode = 404;
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                error: { code: -32001, message: "Session not found" },
+                id: null,
+              }),
+            );
+            return;
+          }
+          await existing.transport.handleRequest(req, res);
+          if (req.method === "DELETE") {
+            sessions.delete(sessionId);
+            await existing.transport.close().catch(() => undefined);
+          }
+          return;
+        }
+
+        if (req.method === "POST") {
+          const sessionServer = this.createBoundServer();
+          const transport = new StreamableHTTPServerTransport({
+            sessionIdGenerator: () => randomUUID(),
+            onsessioninitialized: (sid) => {
+              sessions.set(sid, { server: sessionServer, transport });
+            },
+          });
+          transport.onclose = () => {
+            if (transport.sessionId) {
+              sessions.delete(transport.sessionId);
+            }
+          };
+          await sessionServer.connect(transport);
+          await transport.handleRequest(req, res);
+          return;
+        }
+
+        res.statusCode = 400;
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            error: { code: -32000, message: "Missing mcp-session-id header" },
+            id: null,
+          }),
+        );
+      } catch (err) {
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              error: {
+                code: -32603,
+                message: err instanceof Error ? err.message : String(err),
+              },
+              id: null,
+            }),
+          );
+        }
       }
     });
 
@@ -260,8 +371,13 @@ export class McpServerBuilder {
     const actualPort = typeof address === "object" && address ? address.port : port;
     return {
       url: `http://${host}:${actualPort}${endpointPath}`,
+      activeSessions: () => sessions.size,
       close: async () => {
-        await transport.close();
+        const closers = Array.from(sessions.values()).map((s) =>
+          s.transport.close().catch(() => undefined),
+        );
+        await Promise.all(closers);
+        sessions.clear();
         await new Promise<void>((resolve, reject) =>
           httpServer.close((err) => (err ? reject(err) : resolve())),
         );
@@ -276,7 +392,6 @@ export class McpServerBuilder {
       this.cache.delete(key);
       return null;
     }
-    // Refresh LRU order
     this.cache.delete(key);
     this.cache.set(key, entry);
     return entry.value;

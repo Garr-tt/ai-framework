@@ -2,7 +2,10 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createRagSystem, defaultBackendRegistry } from "../backends/registry.js";
+import { loadEnvFile } from "../core/env.js";
 import { MockModel, OllamaModel, OpenAICompatibleModel } from "../core/models.js";
+
+loadEnvFile();
 import { RagEngine } from "../core/rag-engine.js";
 import type { ModelProvider, RagConfig } from "../core/types.js";
 import { AccessControlManager, parseEnvBool } from "../governance/access-control.js";

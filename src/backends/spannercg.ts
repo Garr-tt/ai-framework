@@ -67,7 +67,8 @@ export class SpannerCgBackend implements StorageBackend {
   private ownsClient = false;
 
   constructor(options: SpannerCgBackendOptions = {}) {
-    this.command = options.command ?? process.env.SPANNERCG_COMMAND ?? "npx";
+    const rawCmd = options.command ?? process.env.SPANNERCG_COMMAND ?? "npx";
+    this.command = process.platform === "win32" && rawCmd === "npx" ? "npx.cmd" : rawCmd;
     this.args =
       options.args ??
       (process.env.SPANNERCG_ARGS

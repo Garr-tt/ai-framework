@@ -1,3 +1,4 @@
+export * from "./core/env.js";
 export * from "./core/types.js";
 export * from "./core/embedders.js";
 export * from "./core/models.js";

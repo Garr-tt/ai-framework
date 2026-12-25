@@ -150,6 +150,14 @@ export class AgentHarness {
           required: ["query"],
         },
         execute: async (args) => {
+          if (engine.accessControl?.enabled) {
+            engine.accessControl.authorize(this.activePrincipal, {
+              action: "read",
+              collection: engine.collection,
+              backend: engine.backend.id,
+              resource: "harness:code_graph_explore",
+            });
+          }
           await engine.initialize();
           return graphBackend.explore(
             String(args.query ?? ""),
