@@ -197,7 +197,7 @@ export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): nu
 export function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, " ")
+    .replace(/[^\p{L}\p{N}_]+/gu, " ")
     .split(/\s+/)
     .filter((t) => t.length > 1);
 }

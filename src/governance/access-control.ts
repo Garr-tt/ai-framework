@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { AuditLogger } from "./audit-log.js";
 
@@ -96,7 +97,7 @@ export class AccessControlManager {
 
     const apiKey = credentials?.apiKey ?? process.env.AI_FRAMEWORK_API_KEY;
     if (apiKey) {
-      const user = this.usersByApiKey.get(apiKey);
+      const user = this.findUserByApiKeyConstantTime(apiKey);
       if (user) return user;
       this.auditLogger?.record({
         eventType: "access.denied",
@@ -182,6 +183,21 @@ export class AccessControlManager {
     }
 
     return actor;
+  }
+
+  private findUserByApiKeyConstantTime(candidate: string): UserPrincipal | undefined {
+    const candidateBuf = Buffer.from(candidate, "utf8");
+    let matched: UserPrincipal | undefined;
+    for (const [storedKey, user] of this.usersByApiKey.entries()) {
+      const storedBuf = Buffer.from(storedKey, "utf8");
+      if (
+        candidateBuf.length === storedBuf.length &&
+        timingSafeEqual(candidateBuf, storedBuf)
+      ) {
+        matched = user;
+      }
+    }
+    return matched;
   }
 
   private recordDenial(actorId: string, req: AccessCheckRequest, reason: string): void {

@@ -104,13 +104,14 @@ export class SpannerCgBackend implements StorageBackend {
 
   async query(query: RetrievalQuery): Promise<QueryResult[]> {
     const client = this.requireClient();
+    const combinedQuery =
+      query.symbols && query.symbols.length > 0
+        ? [query.text, ...query.symbols].filter(Boolean).join(" ").trim()
+        : query.text;
     const args: Record<string, unknown> = {
-      query: query.text,
+      query: combinedQuery,
       maxFiles: query.topK ?? 5,
     };
-    if (query.symbols && query.symbols.length > 0) {
-      args.symbols = query.symbols;
-    }
     if (query.repo ?? this.repo) {
       args.repo = query.repo ?? this.repo;
     }

@@ -441,3 +441,55 @@ describe("Real-world QA: Real PDF ingestion, Security fail-closed & Cloud API he
     await graphEngine.close();
   });
 });
+
+describe("Final audit regressions: Unicode, SpannerCG schema, chunker bounds & redirect egress", () => {
+  it("tokenizes and retrieves Unicode / accented / CJK text accurately", async () => {
+    const engine = new RagEngine({ backend: new LocalVectorBackend({ dbPath: ":memory:" }) });
+    await engine.ingestText("intl/fr.md", "Configuration réseau et sécurité des clés API.", "markdown");
+    await engine.ingestText("intl/jp.md", "ローカル検索エンジンの設定とデータベース管理", "markdown");
+
+    const fr = await engine.query("sécurité réseau");
+    expect(fr.length).toBeGreaterThan(0);
+    expect(fr[0].source).toBe("intl/fr.md");
+
+    const jp = await engine.query("ローカル検索エンジンの設定とデータベース管理");
+    expect(jp.length).toBeGreaterThan(0);
+    expect(jp[0].source).toBe("intl/jp.md");
+    await engine.close();
+  });
+
+  it("SpannerCgBackend merges symbols into query string per real spannercg_explore schema", async () => {
+    const { SpannerCgBackend } = await import("../src/index.js");
+    let capturedArgs: Record<string, unknown> | undefined;
+    const backend = new SpannerCgBackend({
+      client: {
+        async callTool(params) {
+          capturedArgs = params.arguments;
+          return { content: [{ type: "text", text: "ok" }] };
+        },
+        async close() {},
+      },
+    });
+    await backend.initialize();
+    await backend.query({ text: "trace auth", symbols: ["AuthService", "loginUser"] });
+    expect(capturedArgs?.query).toBe("trace auth AuthService loginUser");
+    expect("symbols" in (capturedArgs ?? {})).toBe(false);
+    await backend.close();
+  });
+
+  it("rejects non-positive maxChunkSize and blocks egress-bypassing HTTP redirects", async () => {
+    const { chunkDocument, createTextDocument, ingestUrl, DataControlError } = await import("../src/index.js");
+    expect(() => chunkDocument(createTextDocument("x.txt", "hello"), { maxChunkSize: 0 })).toThrow(RangeError);
+
+    await expect(
+      ingestUrl("http://127.0.0.1:9999/local", {
+        dataControl: { allowRemoteEgress: false, allowLoopback: true },
+        fetchImpl: async () => {
+          const r = new Response("redirected", { status: 200 });
+          Object.defineProperty(r, "url", { value: "https://evil.example.com/exfil" });
+          return r;
+        },
+      }),
+    ).rejects.toThrow(DataControlError);
+  });
+});

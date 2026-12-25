@@ -76,6 +76,7 @@ export class LocalCodeGraphBackend implements StorageBackend {
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS code_chunks (
         id TEXT PRIMARY KEY,
         document_id TEXT NOT NULL,

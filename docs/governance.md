@@ -32,4 +32,6 @@ Run `ai-framework report --format markdown` (or `json`) or use `SystemReporter` 
 
 ## Environment Variables Reference
 
+The CLI automatically loads a local `.env` file from the working directory at startup (without overwriting variables already present in `process.env`). When `AI_FRAMEWORK_ACCESS_CONTROL_ENABLED=true` with no configured policy, access control fails closed and denies all requests.
+
 See `.env.example` for the complete list of supported environment variables and placeholder values.

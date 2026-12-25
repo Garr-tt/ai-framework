@@ -163,6 +163,9 @@ export async function ingestUrl(url: string, options: IngestOptions = {}): Promi
   const res = await fetchImpl(url, {
     headers: { "User-Agent": "ai-framework/0.1" },
   });
+  if (res.url && res.url !== url) {
+    assertEgressAllowed(options.dataControl, res.url, "web page ingestion redirect");
+  }
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
   }

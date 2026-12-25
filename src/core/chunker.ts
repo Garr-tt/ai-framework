@@ -6,9 +6,15 @@ const DEFAULT_CHUNK_OVERLAP = 150;
 
 export function chunkDocument(doc: Document, options: ChunkingOptions = {}): Chunk[] {
   const maxChunkSize = options.maxChunkSize ?? DEFAULT_MAX_CHUNK_SIZE;
-  const chunkOverlap = Math.min(
-    options.chunkOverlap ?? DEFAULT_CHUNK_OVERLAP,
-    Math.floor(maxChunkSize / 2),
+  if (!Number.isFinite(maxChunkSize) || maxChunkSize < 1) {
+    throw new RangeError(`maxChunkSize must be a positive number, received ${maxChunkSize}`);
+  }
+  const chunkOverlap = Math.max(
+    0,
+    Math.min(
+      options.chunkOverlap ?? DEFAULT_CHUNK_OVERLAP,
+      Math.floor(maxChunkSize / 2),
+    ),
   );
 
   let segments: Array<{ content: string; meta?: Record<string, unknown> }>;
