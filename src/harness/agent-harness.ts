@@ -187,6 +187,7 @@ export class AgentHarness {
       : options?.principal;
 
     this.activePrincipal = actor;
+    try {
     await this.initializeMcp();
 
     const citations: QueryResult[] = [];
@@ -334,7 +335,6 @@ export class AgentHarness {
       details: { model: this.model.name, iterations, citationCount: citations.length },
     });
 
-    this.activePrincipal = undefined;
     return {
       answer: finalAnswer,
       citations: deduplicateCitations(citations),
@@ -342,6 +342,9 @@ export class AgentHarness {
       trace,
       iterations,
     };
+    } finally {
+      this.activePrincipal = undefined;
+    }
   }
 
   async close(): Promise<void> {
